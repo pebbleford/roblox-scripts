@@ -184,7 +184,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -160, 1, 0)
 titleLabel.Position = UDim2.new(0, 14, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "BREAK APART v1.8"
+titleLabel.Text = "BREAK APART v1.9"
 titleLabel.TextColor3 = COLORS.textPrimary
 titleLabel.Font = Enum.Font.Code
 titleLabel.TextSize = 15
@@ -966,31 +966,20 @@ F.startAutoFarm = function()
 			pcall(function()
 				local root, hum = getRoot(), getHum()
 				if not (root and hum and hum.Health > 0) then return end
-				if not inArena() then return end -- don't chase people in the lobby
+				if not inArena() then return end
+				-- Hits register at range (client-sided), and the mech doesn't
+				-- follow MoveTo, so don't bother walking - just attack the nearest
+				-- enemy within farm range directly via MechAction.
 				local best, bestD, bestR = nearestEnemy(root)
 				if bestR then
-					local attackRange = 14
-					if bestD > attackRange then
-						local dir = Vector3.new(bestR.Position.X - root.Position.X, 0, bestR.Position.Z - root.Position.Z)
-						if groundAhead(root, dir) then
-							pcall(function() hum:MoveTo(bestR.Position) end)
-							if S.farmJump and C.farmLastPos and (root.Position - C.farmLastPos).Magnitude < 0.8 then pcall(function() hum.Jump = true end) end
-						else
-							pcall(function() hum:MoveTo(root.Position) end)
-						end
-						C.farmLastPos = root.Position
-					else
-						pcall(function() hum:MoveTo(root.Position) end)
-						-- Fire real MechAction punches (+ grab/yank) at the enemy mech.
-						local part = enemyMechPart(bestR)
-						if part then mechAttack(part, S.autoGrab) end
-					end
+					local part = enemyMechPart(bestR)
+					if part then mechAttack(part, S.autoGrab) end
 				end
 			end)
 			task.wait(S.attackDelay)
 		end
 	end)
-	notify("Auto Farm", "Walking to enemy mechs and attacking")
+	notify("Auto Farm", "Punching the nearest enemy in range (no walking needed)")
 end
 F.stopAutoFarm = function() S.autoFarmEnabled = false notify("Auto Farm", "OFF") end
 
@@ -1338,9 +1327,8 @@ do
 	UI.section(tab, "Auto Farm")
 	UI.toggle(tab, "Auto Farm (hunt enemy mechs)", function(on) S.autoFarmEnabled = on if on then F.startAutoFarm() else F.stopAutoFarm() end end)
 	UI.slider(tab, "Farm Range (studs)", 50, 600, S.farmRange, function(v) S.farmRange = v end)
-	UI.toggle(tab, "Aim Canopy + Grab Pilot", function(on) S.autoGrab = on end).setVisualState(S.autoGrab)
-	UI.toggle(tab, "Jump Over Obstacles", function(on) S.farmJump = on end).setVisualState(S.farmJump)
-	UI.info(tab, "Walks to the nearest mech, aims at its cockpit glass (alternating both fists to crack it) and holds LMB to grab the pilot. Edge-guarded.")
+	UI.toggle(tab, "Grab + Yank Pilot", function(on) S.autoGrab = on end).setVisualState(S.autoGrab)
+	UI.info(tab, "Punches the nearest enemy in range via MechAction - no walking needed (hits register at range). Raise Farm Range to reach further.")
 
 	UI.spacer(tab)
 	UI.section(tab, "Attack")
@@ -1455,10 +1443,10 @@ do
 	UI.section(tab, "Info")
 	local plLabel = UI.dyn(tab, "Players: " .. #Players:GetPlayers())
 	task.spawn(function() while task.wait(3) do pcall(function() plLabel.Text = "Players: " .. #Players:GetPlayers() end) end end)
-	UI.info(tab, "Right Shift toggles the menu. v1.8")
+	UI.info(tab, "Right Shift toggles the menu. v1.9")
 end
 
-notify("Break Apart v1.8", "Loaded! Right Shift to toggle")
-print("[SX BREAKAPART v1.8] Pebbleford Hub - Break Apart Mech Battles")
-print("[SX BREAKAPART v1.8] Tabs: Combat | Movement | Visuals | Player | Misc")
-print("[SX BREAKAPART v1.8] Press DUMP (Combat tab) to wire scraps/upgrades")
+notify("Break Apart v1.9", "Loaded! Right Shift to toggle")
+print("[SX BREAKAPART v1.9] Pebbleford Hub - Break Apart Mech Battles")
+print("[SX BREAKAPART v1.9] Tabs: Combat | Movement | Visuals | Player | Misc")
+print("[SX BREAKAPART v1.9] Press DUMP (Combat tab) to wire scraps/upgrades")
