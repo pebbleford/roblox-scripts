@@ -182,7 +182,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -160, 1, 0)
 titleLabel.Position = UDim2.new(0, 14, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "BREAK APART v1.5"
+titleLabel.Text = "BREAK APART v1.6"
 titleLabel.TextColor3 = COLORS.textPrimary
 titleLabel.Font = Enum.Font.Code
 titleLabel.TextSize = 15
@@ -1041,6 +1041,48 @@ F.stopAutoYank = function()
 	if C.autoYankConn then C.autoYankConn:Disconnect() C.autoYankConn = nil end
 end
 
+-- ---------- REMOTE SPY ----------
+-- Captures the arguments the game sends to MechAction / Breakables /
+-- MechKnockback when you fight manually, so the real attack/grab can be
+-- replicated. Needs an executor with hookmetamethod.
+F.spyCombat = function()
+	if C._spyInstalled then notify("Spy", "Already running - go fight, then paste the log") return end
+	local function serialize(v)
+		local t = typeof(v)
+		if t == "Instance" then return "<"..v.ClassName..":"..v.Name..">"
+		elseif t == "Vector3" then return ("Vector3(%.1f,%.1f,%.1f)"):format(v.X,v.Y,v.Z)
+		elseif t == "CFrame" then return "CFrame(...)"
+		elseif t == "table" then local s={} for k,val in pairs(v) do table.insert(s, tostring(k).."="..tostring(val)) end return "{"..table.concat(s,",").."}"
+		else return tostring(v) end
+	end
+	local captured = {}
+	local ok = pcall(function()
+		if not (hookmetamethod and getnamecallmethod) then error("no hookmetamethod") end
+		local old
+		local function hook(self, ...)
+			local m = getnamecallmethod and getnamecallmethod()
+			if (m == "FireServer" or m == "InvokeServer") and typeof(self) == "Instance" then
+				local n = self.Name:lower()
+				if n == "mechaction" or n == "breakables" or n == "mechknockback" then
+					local args = {...}
+					local parts = {}
+					for i = 1, #args do table.insert(parts, serialize(args[i])) end
+					local line = self.Name .. ":" .. m .. "(" .. table.concat(parts, ", ") .. ")"
+					table.insert(captured, line)
+					print("[SPY] " .. line)
+					pcall(function() if setclipboard then setclipboard(table.concat(captured, "\n")) end end)
+				end
+			end
+			return old(self, ...)
+		end
+		if newcclosure then hook = newcclosure(hook) end
+		old = hookmetamethod(game, "__namecall", hook)
+	end)
+	C._spyInstalled = ok
+	if ok then notify("Spy", "ON - punch/grab a few times, then paste the clipboard here")
+	else notify("Spy", "Your executor can't hook remotes (no hookmetamethod)") end
+end
+
 -- ---------- DUMP (find the game's combat/scrap remotes + structure) ----------
 F.dump = function()
 	-- Accumulate into a string so we can COPY it to the clipboard and save it to
@@ -1157,6 +1199,7 @@ do
 	UI.spacer(tab)
 	UI.section(tab, "Setup")
 	UI.button(tab, "DUMP COMBAT/SCRAPS (F9)", function() F.dump() end)
+	UI.button(tab, "SPY COMBAT (punch then paste)", function() F.spyCombat() end)
 	UI.info(tab, "DUMP copies to your clipboard (and saves breakapart_dump.txt) - no need to keep F9 open. Paste it to me to wire scrap-farm + upgrades.")
 end
 
@@ -1244,10 +1287,10 @@ do
 	UI.section(tab, "Info")
 	local plLabel = UI.dyn(tab, "Players: " .. #Players:GetPlayers())
 	task.spawn(function() while task.wait(3) do pcall(function() plLabel.Text = "Players: " .. #Players:GetPlayers() end) end end)
-	UI.info(tab, "Right Shift toggles the menu. v1.5")
+	UI.info(tab, "Right Shift toggles the menu. v1.6")
 end
 
-notify("Break Apart v1.5", "Loaded! Right Shift to toggle")
-print("[SX BREAKAPART v1.5] Pebbleford Hub - Break Apart Mech Battles")
-print("[SX BREAKAPART v1.5] Tabs: Combat | Movement | Visuals | Player | Misc")
-print("[SX BREAKAPART v1.5] Press DUMP (Combat tab) to wire scraps/upgrades")
+notify("Break Apart v1.6", "Loaded! Right Shift to toggle")
+print("[SX BREAKAPART v1.6] Pebbleford Hub - Break Apart Mech Battles")
+print("[SX BREAKAPART v1.6] Tabs: Combat | Movement | Visuals | Player | Misc")
+print("[SX BREAKAPART v1.6] Press DUMP (Combat tab) to wire scraps/upgrades")
