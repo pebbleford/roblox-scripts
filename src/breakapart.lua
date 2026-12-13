@@ -182,7 +182,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -160, 1, 0)
 titleLabel.Position = UDim2.new(0, 14, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "BREAK APART v1.2"
+titleLabel.Text = "BREAK APART v1.3"
 titleLabel.TextColor3 = COLORS.textPrimary
 titleLabel.Font = Enum.Font.Code
 titleLabel.TextSize = 15
@@ -1035,28 +1035,41 @@ end
 
 -- ---------- DUMP (find the game's combat/scrap remotes + structure) ----------
 F.dump = function()
-	print("========== BREAK APART DUMP ==========")
-	print("[PlaceId] " .. tostring(game.PlaceId))
-	print("-- leaderstats (scraps/level/etc) --")
+	-- Accumulate into a string so we can COPY it to the clipboard and save it to
+	-- a file, instead of relying on the F9 console (which won't stay open).
+	local out = {}
+	local function w(line) table.insert(out, line) print(line) end
+	w("========== BREAK APART DUMP ==========")
+	w("[PlaceId] " .. tostring(game.PlaceId))
+	w("-- leaderstats (scraps/level/etc) --")
 	pcall(function()
 		local ls = LocalPlayer:FindFirstChild("leaderstats")
-		if ls then for _, c in ipairs(ls:GetChildren()) do print(c.ClassName .. " | " .. c.Name .. " = " .. tostring(c.Value)) end end
-		for k, v in pairs(LocalPlayer:GetAttributes()) do print("@player." .. k .. " = " .. tostring(v)) end
+		if ls then for _, c in ipairs(ls:GetChildren()) do w(c.ClassName .. " | " .. c.Name .. " = " .. tostring(c.Value)) end end
+		for k, v in pairs(LocalPlayer:GetAttributes()) do w("@player." .. k .. " = " .. tostring(v)) end
 	end)
-	print("-- character children --")
-	pcall(function() local ch = getChar() if ch then for _, c in ipairs(ch:GetChildren()) do print(c.ClassName .. " | " .. c.Name) end end end)
-	print("-- RemoteEvents / RemoteFunctions (combat/scrap/upgrade) --")
+	w("-- character children --")
+	pcall(function() local ch = getChar() if ch then for _, c in ipairs(ch:GetChildren()) do w(c.ClassName .. " | " .. c.Name) end end end)
+	w("-- RemoteEvents / RemoteFunctions (combat/scrap/upgrade) --")
 	pcall(function()
-		local KW = {"attack","punch","hit","damage","break","scrap","cash","coin","upgrade","level","buy","shop","part","throw","grab","eject","cockpit","mech","build"}
+		local KW = {"attack","punch","hit","damage","break","scrap","cash","coin","upgrade","level","buy","shop","part","throw","grab","eject","cockpit","mech","build","yank","rip","equip"}
 		local function hit(n) n=n:lower() for _,k in ipairs(KW) do if n:find(k,1,true) then return true end end return false end
 		for _, svc in ipairs({ ReplicatedStorage, workspace }) do
 			for _, o in ipairs(svc:GetDescendants()) do
-				if (o:IsA("RemoteEvent") or o:IsA("RemoteFunction")) and hit(o.Name) then print(o.ClassName .. " | " .. o:GetFullName()) end
+				if (o:IsA("RemoteEvent") or o:IsA("RemoteFunction")) and hit(o.Name) then w(o.ClassName .. " | " .. o:GetFullName()) end
 			end
 		end
 	end)
-	print("========== END DUMP ==========")
-	notify("Dump", "Printed to F9 - paste it to wire combat/scraps")
+	w("========== END DUMP ==========")
+	local text = table.concat(out, "\n")
+	local copied, saved = false, false
+	pcall(function() if setclipboard then setclipboard(text) copied = true elseif toclipboard then toclipboard(text) copied = true elseif (syn and syn.write_clipboard) then syn.write_clipboard(text) copied = true end end)
+	pcall(function() if writefile then writefile("breakapart_dump.txt", text) saved = true end end)
+	local msg = "Dump ready. "
+	if copied then msg = msg .. "COPIED to clipboard - just paste it to me. " end
+	if saved then msg = msg .. "Also saved to breakapart_dump.txt in your executor's workspace folder." end
+	if not copied and not saved then msg = msg .. "See F9 console (clipboard/file not supported by this executor)." end
+	notify("Dump", msg)
+	print(msg)
 end
 
 -- ================================================================
@@ -1104,7 +1117,7 @@ do
 	UI.spacer(tab)
 	UI.section(tab, "Setup")
 	UI.button(tab, "DUMP COMBAT/SCRAPS (F9)", function() F.dump() end)
-	UI.info(tab, "Press DUMP and send me the F9 output to wire real scrap-farm, auto-upgrade, and part features.")
+	UI.info(tab, "DUMP copies to your clipboard (and saves breakapart_dump.txt) - no need to keep F9 open. Paste it to me to wire scrap-farm + upgrades.")
 end
 
 -- ===== MOVEMENT =====
@@ -1175,10 +1188,10 @@ do
 	UI.section(tab, "Info")
 	local plLabel = UI.dyn(tab, "Players: " .. #Players:GetPlayers())
 	task.spawn(function() while task.wait(3) do pcall(function() plLabel.Text = "Players: " .. #Players:GetPlayers() end) end end)
-	UI.info(tab, "Right Shift toggles the menu. v1.2")
+	UI.info(tab, "Right Shift toggles the menu. v1.3")
 end
 
-notify("Break Apart v1.2", "Loaded! Right Shift to toggle")
-print("[SX BREAKAPART v1.2] Pebbleford Hub - Break Apart Mech Battles")
-print("[SX BREAKAPART v1.2] Tabs: Combat | Movement | Visuals | Player | Misc")
-print("[SX BREAKAPART v1.2] Press DUMP (Combat tab) to wire scraps/upgrades")
+notify("Break Apart v1.3", "Loaded! Right Shift to toggle")
+print("[SX BREAKAPART v1.3] Pebbleford Hub - Break Apart Mech Battles")
+print("[SX BREAKAPART v1.3] Tabs: Combat | Movement | Visuals | Player | Misc")
+print("[SX BREAKAPART v1.3] Press DUMP (Combat tab) to wire scraps/upgrades")
