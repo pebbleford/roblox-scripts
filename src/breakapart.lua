@@ -46,6 +46,7 @@ local S = {
 	-- combat
 	autoFarmEnabled = false, autoAttackEnabled = false, killAuraEnabled = false,
 	farmRange = 400, attackDelay = 0.12, auraRange = 40, farmJump = true,
+	autoGrab = true, autoEquip = false, autoRespawnEnabled = true,
 	-- movement
 	speedEnabled = false, flyEnabled = false, noclipEnabled = false, infJumpEnabled = false,
 	antiVoidEnabled = false, antiFlingEnabled = false,
@@ -57,7 +58,7 @@ local S = {
 
 local C = {
 	autoFarmThread = nil, autoAttackThread = nil, killAuraThread = nil,
-	farmLastPos = nil, farmTarget = nil,
+	autoEquipThread = nil, farmLastPos = nil, farmTarget = nil,
 	flyConn = nil, flyBV = nil, flyBG = nil, flyUpBtn = nil, flyDownBtn = nil,
 	noclipConn = nil, infJumpConn = nil, speedConn = nil,
 	antiVoidConn = nil, antiVoidSafe = nil, antiFlingConn = nil,
@@ -181,7 +182,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -160, 1, 0)
 titleLabel.Position = UDim2.new(0, 14, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "BREAK APART v1.0"
+titleLabel.Text = "BREAK APART v1.1"
 titleLabel.TextColor3 = COLORS.textPrimary
 titleLabel.Font = Enum.Font.Code
 titleLabel.TextSize = 15
@@ -585,25 +586,53 @@ end
 -- ================================================================
 local F = {}
 
--- Break Apart combat is a physics punch, triggered by clicking. doAttack fires
--- the game's own attack input so it works with whatever mech you're piloting.
+-- Break Apart combat: LMB punches the right arm, RMB the left. Alternating both
+-- keeps both fists landing on the enemy canopy (the fastest way to crack it).
+-- Holding LMB after the glass breaks grabs the pilot = instant kill.
 local VIM = game:GetService("VirtualInputManager")
+local function _clickLeft()
+	local ok = false
+	pcall(function() if mouse1click then mouse1click() ok = true end end)
+	pcall(function() if (not ok) and mouse1press and mouse1release then mouse1press() mouse1release() ok = true end end)
+	if not ok then pcall(function() VIM:SendMouseButtonEvent(0,0,0,true,game,0) VIM:SendMouseButtonEvent(0,0,0,false,game,0) end) end
+end
+local function _clickRight()
+	local ok = false
+	pcall(function() if mouse2click then mouse2click() ok = true end end)
+	pcall(function() if (not ok) and mouse2press and mouse2release then mouse2press() mouse2release() ok = true end end)
+	if not ok then pcall(function() VIM:SendMouseButtonEvent(0,0,1,true,game,0) VIM:SendMouseButtonEvent(0,0,1,false,game,0) end) end
+end
+-- Alternate the two arms for double punch rate.
+local _altArm = false
 local function doAttack()
-	local clicked = false
-	pcall(function() if mouse1click then mouse1click() clicked = true end end)
-	pcall(function() if (not clicked) and mouse1press and mouse1release then mouse1press() mouse1release() clicked = true end end)
-	if not clicked then
-		pcall(function()
-			VIM:SendMouseButtonEvent(0, 0, 0, true, game, 0)
-			VIM:SendMouseButtonEvent(0, 0, 0, false, game, 0)
-			clicked = true
-		end)
-	end
+	_altArm = not _altArm
+	if _altArm then _clickLeft() else _clickRight() end
 	pcall(function()
 		local c = getChar()
 		if c then for _, t in ipairs(c:GetChildren()) do if t:IsA("Tool") then t:Activate() end end end
 	end)
-	return clicked
+	return true
+end
+-- Hold + mash LMB to reach in and grab the exposed pilot.
+local function doGrab()
+	pcall(function()
+		if mouse1press then
+			mouse1press()
+			for _ = 1, 6 do _clickLeft() task.wait(0.05) end
+			if mouse1release then mouse1release() end
+		else
+			VIM:SendMouseButtonEvent(0,0,0,true,game,0)
+			task.wait(0.3)
+			VIM:SendMouseButtonEvent(0,0,0,false,game,0)
+		end
+	end)
+end
+-- Press a keyboard key (dash=Space, guard=Shift, pickup=E, wipe=Q, respawn).
+local function pressKey(kc)
+	pcall(function()
+		if keypress and keyrelease then keypress(kc.Value) task.wait(0.03) keyrelease(kc.Value)
+		else VIM:SendKeyEvent(true, kc, false, game) task.wait(0.03) VIM:SendKeyEvent(false, kc, false, game) end
+	end)
 end
 
 -- ---------- SPEED ----------
@@ -831,6 +860,13 @@ local function groundAhead(root, dir)
 	local ahead = root.Position + dir.Unit * 4 + Vector3.new(0, 2, 0)
 	return workspace:Raycast(ahead, Vector3.new(0, -60, 0), params) ~= nil
 end
+local function canopyOf(char)
+	if not char then return nil end
+	local part = char:FindFirstChild("Head")
+		or char:FindFirstChild("Cockpit") or char:FindFirstChild("Canopy")
+		or char:FindFirstChild("Glass") or char:FindFirstChild("Cabin")
+	return part and part.Position or nil
+end
 local function nearestEnemy(root)
 	local best, bestD, bestR
 	for _, p in ipairs(Players:GetPlayers()) do
@@ -866,8 +902,13 @@ F.startAutoFarm = function()
 						C.farmLastPos = root.Position
 					else
 						pcall(function() hum:MoveTo(root.Position) end)
-						pcall(function() root.CFrame = CFrame.new(root.Position, Vector3.new(bestR.Position.X, root.Position.Y, bestR.Position.Z)) end)
+						-- Face the enemy CANOPY (hitting the glass is what cracks it
+						-- and exposes the pilot), not just the body center.
+						local aim = canopyOf(bestR.Parent) or bestR.Position
+						pcall(function() root.CFrame = CFrame.new(root.Position, Vector3.new(aim.X, root.Position.Y, aim.Z)) end)
 						doAttack()
+						-- When right on top of them, hold LMB to grab the pilot.
+						if S.autoGrab and bestD <= 9 then doGrab() end
 					end
 				end
 			end)
@@ -915,6 +956,58 @@ F.startKillAura = function()
 	notify("Kill Aura", "Auto-attacking within " .. S.auraRange)
 end
 F.stopKillAura = function() S.killAuraEnabled = false notify("Kill Aura", "OFF") end
+
+-- ---------- AUTO RESPAWN (press Space on the death screen) ----------
+F.startAutoRespawn = function()
+	S.autoRespawnEnabled = true
+	local function hook(char)
+		local h = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+		if h then
+			h.Died:Connect(function()
+				if not S.autoRespawnEnabled then return end
+				task.wait(1.3) -- let the death screen come up
+				pressKey(Enum.KeyCode.Space)
+			end)
+		end
+	end
+	if getChar() then hook(getChar()) end
+	C.respawnConn = LocalPlayer.CharacterAdded:Connect(hook)
+	notify("Auto Respawn", "Presses Space on death")
+end
+F.stopAutoRespawn = function()
+	S.autoRespawnEnabled = false
+	if C.respawnConn then C.respawnConn:Disconnect() C.respawnConn = nil end
+end
+
+-- ---------- AUTO EQUIP (grab nearby weapons from racks) ----------
+F.startAutoEquip = function()
+	S.autoEquip = true
+	C.autoEquipThread = _spawn(function()
+		while S.autoEquip do
+			pcall(function()
+				local root = getRoot()
+				if root then
+					for _, o in ipairs(workspace:GetDescendants()) do
+						if o:IsA("ProximityPrompt") then
+							local at = (o.ActionText or ""):lower()
+							local host = o.Parent
+							if host and host:IsA("BasePart")
+								and (at:find("take", 1, true) or at:find("spear", 1, true) or at:find("weapon", 1, true)
+									or at:find("axe", 1, true) or at:find("sledge", 1, true) or at:find("hammer", 1, true)) then
+								if (host.Position - root.Position).Magnitude < 25 and fireproximityprompt then
+									pcall(fireproximityprompt, o)
+								end
+							end
+						end
+					end
+				end
+			end)
+			task.wait(1.2)
+		end
+	end)
+	notify("Auto Equip", "Grabs nearby weapons")
+end
+F.stopAutoEquip = function() S.autoEquip = false notify("Auto Equip", "OFF") end
 
 -- ---------- DUMP (find the game's combat/scrap remotes + structure) ----------
 F.dump = function()
@@ -966,15 +1059,22 @@ do
 	UI.section(tab, "Auto Farm")
 	UI.toggle(tab, "Auto Farm (hunt enemy mechs)", function(on) S.autoFarmEnabled = on if on then F.startAutoFarm() else F.stopAutoFarm() end end)
 	UI.slider(tab, "Farm Range (studs)", 50, 600, S.farmRange, function(v) S.farmRange = v end)
+	UI.toggle(tab, "Aim Canopy + Grab Pilot", function(on) S.autoGrab = on end).setVisualState(S.autoGrab)
 	UI.toggle(tab, "Jump Over Obstacles", function(on) S.farmJump = on end).setVisualState(S.farmJump)
-	UI.info(tab, "Walks to the nearest enemy mech and attacks. Edge-guarded so it won't walk off.")
+	UI.info(tab, "Walks to the nearest mech, aims at its cockpit glass (alternating both fists to crack it) and holds LMB to grab the pilot. Edge-guarded.")
 
 	UI.spacer(tab)
 	UI.section(tab, "Attack")
-	UI.toggle(tab, "Auto Attack (spam)", function(on) S.autoAttackEnabled = on if on then F.startAutoAttack() else F.stopAutoAttack() end end)
+	UI.toggle(tab, "Auto Attack (alternate punch)", function(on) S.autoAttackEnabled = on if on then F.startAutoAttack() else F.stopAutoAttack() end end)
 	UI.toggle(tab, "Kill Aura (auto-target)", function(on) S.killAuraEnabled = on if on then F.startKillAura() else F.stopKillAura() end end)
 	UI.slider(tab, "Aura Range (studs)", 10, 120, S.auraRange, function(v) S.auraRange = v end)
 	UI.slider(tab, "Attack Delay (x100 ms)", 1, 20, math.floor(S.attackDelay*100), function(v) S.attackDelay = v/100 end)
+
+	UI.spacer(tab)
+	UI.section(tab, "Assists")
+	UI.toggle(tab, "Auto Respawn (Space on death)", function(on) if on then F.startAutoRespawn() else F.stopAutoRespawn() end end).setVisualState(S.autoRespawnEnabled)
+	UI.toggle(tab, "Auto Equip Weapons (racks)", function(on) if on then F.startAutoEquip() else F.stopAutoEquip() end end)
+	UI.info(tab, "Keys: LMB/RMB punch, Space dash, Shift guard, E pickup/throw, Q wipe glass.")
 
 	UI.spacer(tab)
 	UI.section(tab, "Setup")
@@ -1050,10 +1150,10 @@ do
 	UI.section(tab, "Info")
 	local plLabel = UI.dyn(tab, "Players: " .. #Players:GetPlayers())
 	task.spawn(function() while task.wait(3) do pcall(function() plLabel.Text = "Players: " .. #Players:GetPlayers() end) end end)
-	UI.info(tab, "Right Shift toggles the menu. v1.0")
+	UI.info(tab, "Right Shift toggles the menu. v1.1")
 end
 
-notify("Break Apart v1.0", "Loaded! Right Shift to toggle")
-print("[SX BREAKAPART v1.0] Pebbleford Hub - Break Apart Mech Battles")
-print("[SX BREAKAPART v1.0] Tabs: Combat | Movement | Visuals | Player | Misc")
-print("[SX BREAKAPART v1.0] Press DUMP (Combat tab) to wire scraps/upgrades")
+notify("Break Apart v1.1", "Loaded! Right Shift to toggle")
+print("[SX BREAKAPART v1.1] Pebbleford Hub - Break Apart Mech Battles")
+print("[SX BREAKAPART v1.1] Tabs: Combat | Movement | Visuals | Player | Misc")
+print("[SX BREAKAPART v1.1] Press DUMP (Combat tab) to wire scraps/upgrades")
