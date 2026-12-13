@@ -182,7 +182,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -160, 1, 0)
 titleLabel.Position = UDim2.new(0, 14, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "BREAK APART v1.4"
+titleLabel.Text = "BREAK APART v1.5"
 titleLabel.TextColor3 = COLORS.textPrimary
 titleLabel.Font = Enum.Font.Code
 titleLabel.TextSize = 15
@@ -1057,6 +1057,38 @@ F.dump = function()
 	end)
 	w("-- character children --")
 	pcall(function() local ch = getChar() if ch then for _, c in ipairs(ch:GetChildren()) do w(c.ClassName .. " | " .. c.Name) end end end)
+	-- Find the mech. The pilot avatar sits inside the cockpit, so the mech is a
+	-- separate model around the avatar. Walk the character's ancestry and list
+	-- nearby models + any Mechs folder.
+	w("-- character ancestry (is the avatar inside a mech model?) --")
+	pcall(function()
+		local cur = getChar() and getChar().Parent
+		local depth = 0
+		while cur and depth < 6 do w(depth .. ": " .. cur.ClassName .. " | " .. cur:GetFullName()) cur = cur.Parent depth = depth + 1 end
+	end)
+	w("-- models within 90 studs (likely mechs) --")
+	pcall(function()
+		local hrp = getRoot()
+		if hrp then
+			for _, o in ipairs(workspace:GetDescendants()) do
+				if o:IsA("Model") and o ~= getChar() and not o:IsDescendantOf(getChar()) then
+					local pp = o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart")
+					if pp and (pp.Position - hrp.Position).Magnitude < 90 then
+						local kids = {}
+						for _, c in ipairs(o:GetChildren()) do table.insert(kids, c.Name) if #kids >= 10 then break end end
+						w(o:GetFullName() .. " @" .. math.floor((pp.Position - hrp.Position).Magnitude) .. " [" .. table.concat(kids, ",") .. "]")
+					end
+				end
+			end
+		end
+	end)
+	w("-- mech folders --")
+	pcall(function()
+		for _, nm in ipairs({"Mechs","Mech","ActiveMechs","LiveMechs","Live","Arena","Pawns","Entities"}) do
+			local f = workspace:FindFirstChild(nm)
+			if f then for _, c in ipairs(f:GetChildren()) do w("workspace." .. nm .. " > " .. c.ClassName .. " | " .. c.Name) end end
+		end
+	end)
 	w("-- RemoteEvents / RemoteFunctions (combat/scrap/upgrade) --")
 	pcall(function()
 		local KW = {"attack","punch","hit","damage","break","scrap","cash","coin","upgrade","level","buy","shop","part","throw","grab","eject","cockpit","mech","build","yank","rip","equip"}
@@ -1212,10 +1244,10 @@ do
 	UI.section(tab, "Info")
 	local plLabel = UI.dyn(tab, "Players: " .. #Players:GetPlayers())
 	task.spawn(function() while task.wait(3) do pcall(function() plLabel.Text = "Players: " .. #Players:GetPlayers() end) end end)
-	UI.info(tab, "Right Shift toggles the menu. v1.4")
+	UI.info(tab, "Right Shift toggles the menu. v1.5")
 end
 
-notify("Break Apart v1.4", "Loaded! Right Shift to toggle")
-print("[SX BREAKAPART v1.4] Pebbleford Hub - Break Apart Mech Battles")
-print("[SX BREAKAPART v1.4] Tabs: Combat | Movement | Visuals | Player | Misc")
-print("[SX BREAKAPART v1.4] Press DUMP (Combat tab) to wire scraps/upgrades")
+notify("Break Apart v1.5", "Loaded! Right Shift to toggle")
+print("[SX BREAKAPART v1.5] Pebbleford Hub - Break Apart Mech Battles")
+print("[SX BREAKAPART v1.5] Tabs: Combat | Movement | Visuals | Player | Misc")
+print("[SX BREAKAPART v1.5] Press DUMP (Combat tab) to wire scraps/upgrades")
