@@ -182,7 +182,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -160, 1, 0)
 titleLabel.Position = UDim2.new(0, 14, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "BREAK APART v1.6"
+titleLabel.Text = "BREAK APART v1.7"
 titleLabel.TextColor3 = COLORS.textPrimary
 titleLabel.Font = Enum.Font.Code
 titleLabel.TextSize = 15
@@ -635,6 +635,75 @@ local function pressKey(kc)
 	end)
 end
 
+-- ---------- MECHACTION (the real combat protocol, from the spy dump) ----------
+-- Punch:  pose,<arm>,punch  ->  swing,<arm>,<type>  ->  punch,<arm>,<part>,<pos>,<type>
+-- Grab:   pose,<arm>,reach  ->  grab,<arm>,<part>,<pos>  ->  yank,<arm>  ->  release,<arm>
+-- The CLIENT reports the hit part, so we can punch any enemy mech part at range.
+local function mechAction()
+	local m = ReplicatedStorage:FindFirstChild("Mech")
+	local r = m and m:FindFirstChild("Remotes")
+	return r and r:FindFirstChild("MechAction")
+end
+local function fireAction(...)
+	local ma = mechAction()
+	if not ma then return end
+	local args = table.pack(...)
+	pcall(function() ma:FireServer(table.unpack(args, 1, args.n)) end)
+end
+local SWING_TYPES = { "straight", "hook", "uppercut", "hammer" }
+
+-- Enemy mech parts live near the enemy's pilot avatar (the pilot sits in the
+-- cabin). Cache candidate parts (not in any player's character) per enemy so we
+-- aren't scanning the whole world every punch.
+local _mechCache, _mechCacheAt = {}, 0
+local function enemyMechPart(enemyHRP)
+	if tick() - _mechCacheAt > 2 then
+		_mechCache, _mechCacheAt = {}, tick()
+		local charSet = {}
+		for _, p in ipairs(Players:GetPlayers()) do if p.Character then charSet[p.Character] = true end end
+		for _, o in ipairs(workspace:GetDescendants()) do
+			if (o:IsA("MeshPart") or o:IsA("BasePart")) then
+				local ok = true
+				local a = o:FindFirstAncestorOfClass("Model")
+				while a do if charSet[a] then ok = false break end a = a:FindFirstAncestorOfClass("Model") end
+				if ok then table.insert(_mechCache, o) end
+			end
+		end
+	end
+	-- nearest cached part to the pilot, preferring a cabin/glass part
+	local best, bestD, bestCabin, bestCabinD
+	for _, o in ipairs(_mechCache) do
+		if o.Parent then
+			local d = (o.Position - enemyHRP.Position).Magnitude
+			if d <= 18 then
+				if not bestD or d < bestD then best, bestD = o, d end
+				local n = o.Name:lower()
+				if (n:find("cabin",1,true) or n:find("glass",1,true) or n:find("canopy",1,true) or n:find("cockpit",1,true))
+					and (not bestCabinD or d < bestCabinD) then bestCabin, bestCabinD = o, d end
+			end
+		end
+	end
+	return bestCabin or best
+end
+
+-- One full attack (+ optional grab/yank) on a target part.
+local _attArm = "R"
+local function mechAttack(part, doGrabYank)
+	if not part or not part.Parent then return end
+	_attArm = (_attArm == "R") and "L" or "R"
+	local arm = _attArm
+	local st = SWING_TYPES[math.random(1, #SWING_TYPES)]
+	fireAction("pose", arm, "punch")
+	fireAction("swing", arm, st)
+	fireAction("punch", arm, part, part.Position, st)
+	if doGrabYank then
+		fireAction("pose", arm, "reach")
+		fireAction("grab", arm, part, part.Position)
+		fireAction("yank", arm)
+		fireAction("release", arm)
+	end
+end
+
 -- ---------- SPEED ----------
 F.startSpeed = function()
 	C.speedConn = RunService.Heartbeat:Connect(function()
@@ -910,13 +979,9 @@ F.startAutoFarm = function()
 						C.farmLastPos = root.Position
 					else
 						pcall(function() hum:MoveTo(root.Position) end)
-						-- Face the enemy CANOPY (hitting the glass is what cracks it
-						-- and exposes the pilot), not just the body center.
-						local aim = canopyOf(bestR.Parent) or bestR.Position
-						pcall(function() root.CFrame = CFrame.new(root.Position, Vector3.new(aim.X, root.Position.Y, aim.Z)) end)
-						doAttack()
-						-- When right on top of them, hold LMB to grab the pilot.
-						if S.autoGrab and bestD <= 9 then doGrab() end
+						-- Fire real MechAction punches (+ grab/yank) at the enemy mech.
+						local part = enemyMechPart(bestR)
+						if part then mechAttack(part, S.autoGrab) end
 					end
 				end
 			end)
@@ -927,41 +992,55 @@ F.startAutoFarm = function()
 end
 F.stopAutoFarm = function() S.autoFarmEnabled = false notify("Auto Farm", "OFF") end
 
--- ---------- AUTO ATTACK (spam in place) ----------
+-- ---------- AUTO ATTACK (fire real punches at the nearest enemy mech) ----------
 F.startAutoAttack = function()
 	S.autoAttackEnabled = true
 	C.autoAttackThread = _spawn(function()
-		while S.autoAttackEnabled do pcall(doAttack) task.wait(S.attackDelay) end
+		while S.autoAttackEnabled do
+			pcall(function()
+				local root = getRoot()
+				if not root or not inArena() then return end
+				local best, bestD, bestR
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p ~= LocalPlayer and isAlive(p) then
+						local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+						if r then local d = (r.Position - root.Position).Magnitude if not bestD or d < bestD then best, bestD, bestR = p, d, r end end
+					end
+				end
+				if bestR then
+					local part = enemyMechPart(bestR)
+					if part then mechAttack(part, S.autoGrab) end
+				end
+			end)
+			task.wait(S.attackDelay)
+		end
 	end)
-	notify("Auto Attack", "Spamming attack")
+	notify("Auto Attack", "Firing MechAction punches at nearest enemy")
 end
 F.stopAutoAttack = function() S.autoAttackEnabled = false notify("Auto Attack", "OFF") end
 
--- ---------- KILL AURA (face + attack nearby mechs) ----------
+-- ---------- KILL AURA (punch + grab + yank every enemy in range) ----------
 F.startKillAura = function()
 	S.killAuraEnabled = true
 	C.killAuraThread = _spawn(function()
 		while S.killAuraEnabled do
 			pcall(function()
 				local root = getRoot()
-				if root then
-					local best, bestD
-					for _, p in ipairs(Players:GetPlayers()) do
-						if p ~= LocalPlayer and isAlive(p) then
-							local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
-							if r then local d = (r.Position - root.Position).Magnitude if d <= S.auraRange and (not bestD or d < bestD) then best, bestD = r, d end end
+				if not root or not inArena() then return end
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p ~= LocalPlayer and isAlive(p) then
+						local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+						if r and (r.Position - root.Position).Magnitude <= S.auraRange then
+							local part = enemyMechPart(r)
+							if part then mechAttack(part, S.autoGrab) end
 						end
-					end
-					if best then
-						root.CFrame = CFrame.new(root.Position, Vector3.new(best.Position.X, root.Position.Y, best.Position.Z))
-						doAttack()
 					end
 				end
 			end)
 			task.wait(S.attackDelay)
 		end
 	end)
-	notify("Kill Aura", "Auto-attacking within " .. S.auraRange)
+	notify("Kill Aura", "Punching + grabbing every mech within " .. S.auraRange)
 end
 F.stopKillAura = function() S.killAuraEnabled = false notify("Kill Aura", "OFF") end
 
@@ -1018,23 +1097,23 @@ end
 F.stopAutoEquip = function() S.autoEquip = false notify("Auto Equip", "OFF") end
 
 -- ---------- AUTO YANK ----------
--- When you're holding LMB onto something (grabbing a pilot / ripping a part),
--- auto-mash LMB to complete the yank. Only fires while YOU are holding the
--- button, so it doesn't just spam-punch the rest of the time.
+-- While you hold LMB (grabbing a pilot / part), fire the real yank action for
+-- both arms to rip it off. Only fires while you're holding, not constantly.
 F.startAutoYank = function()
 	S.autoYankEnabled = true
 	local lastYank = 0
 	C.autoYankConn = RunService.Heartbeat:Connect(function()
 		if not S.autoYankEnabled then return end
-		if (tick() - lastYank) < 0.04 then return end
+		if (tick() - lastYank) < 0.1 then return end
 		pcall(function()
 			if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
 				lastYank = tick()
-				_clickLeft()
+				fireAction("yank", "R")
+				fireAction("yank", "L")
 			end
 		end)
 	end)
-	notify("Auto Yank", "Mashes while you hold to rip it off")
+	notify("Auto Yank", "Fires yank while you hold to rip it off")
 end
 F.stopAutoYank = function()
 	S.autoYankEnabled = false
@@ -1287,10 +1366,10 @@ do
 	UI.section(tab, "Info")
 	local plLabel = UI.dyn(tab, "Players: " .. #Players:GetPlayers())
 	task.spawn(function() while task.wait(3) do pcall(function() plLabel.Text = "Players: " .. #Players:GetPlayers() end) end end)
-	UI.info(tab, "Right Shift toggles the menu. v1.6")
+	UI.info(tab, "Right Shift toggles the menu. v1.7")
 end
 
-notify("Break Apart v1.6", "Loaded! Right Shift to toggle")
-print("[SX BREAKAPART v1.6] Pebbleford Hub - Break Apart Mech Battles")
-print("[SX BREAKAPART v1.6] Tabs: Combat | Movement | Visuals | Player | Misc")
-print("[SX BREAKAPART v1.6] Press DUMP (Combat tab) to wire scraps/upgrades")
+notify("Break Apart v1.7", "Loaded! Right Shift to toggle")
+print("[SX BREAKAPART v1.7] Pebbleford Hub - Break Apart Mech Battles")
+print("[SX BREAKAPART v1.7] Tabs: Combat | Movement | Visuals | Player | Misc")
+print("[SX BREAKAPART v1.7] Press DUMP (Combat tab) to wire scraps/upgrades")
