@@ -34,6 +34,7 @@ SCRIPTS = [
     "psteleport.lua",
     "translator.lua",
     "slapbattles.lua",
+    "breakapart.lua",
     "nbtfdump.lua",
     "uidemo_fluent.lua",
     "uidemo_windui.lua",
