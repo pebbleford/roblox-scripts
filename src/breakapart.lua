@@ -182,7 +182,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -160, 1, 0)
 titleLabel.Position = UDim2.new(0, 14, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "BREAK APART v1.3"
+titleLabel.Text = "BREAK APART v1.4"
 titleLabel.TextColor3 = COLORS.textPrimary
 titleLabel.Font = Enum.Font.Code
 titleLabel.TextSize = 15
@@ -867,6 +867,13 @@ local function canopyOf(char)
 		or char:FindFirstChild("Glass") or char:FindFirstChild("Cabin")
 	return part and part.Position or nil
 end
+-- Lobby vs arena, read from the server-set "Where" attribute (dump showed
+-- @player.Where = "lobby" in the lobby; it changes to the arena in a match).
+local function inArena()
+	local w = LocalPlayer:GetAttribute("Where")
+	if w == nil then return true end -- unknown: assume arena so it still works
+	return tostring(w):lower() ~= "lobby"
+end
 local function nearestEnemy(root)
 	local best, bestD, bestR
 	for _, p in ipairs(Players:GetPlayers()) do
@@ -888,6 +895,7 @@ F.startAutoFarm = function()
 			pcall(function()
 				local root, hum = getRoot(), getHum()
 				if not (root and hum and hum.Health > 0) then return end
+				if not inArena() then return end -- don't chase people in the lobby
 				local best, bestD, bestR = nearestEnemy(root)
 				if bestR then
 					local attackRange = 14
@@ -1178,6 +1186,22 @@ end
 -- ===== MISC =====
 do
 	local tab = tabFrames["Misc"]
+	UI.section(tab, "Your Stats (live)")
+	local statLabel = UI.dyn(tab, "Loading stats...")
+	task.spawn(function()
+		while task.wait(1) do
+			pcall(function()
+				local function a(n) return LocalPlayer:GetAttribute(n) end
+				statLabel.Text = ("Scraps: %s | Alloy: %s | Core: %s\nLevel: %s  (XP %s/%s)\nKills: %s  Wins: %s  Where: %s"):format(
+					tostring(a("WalletScrap") or "?"), tostring(a("WalletAlloy") or "?"), tostring(a("WalletCore") or "?"),
+					tostring(a("Level") or "?"), tostring(a("LevelXP") or "?"), tostring(a("LevelNeed") or "?"),
+					tostring(a("TotalKills") or "?"), tostring(a("TotalWins") or "?"), tostring(a("Where") or "?"))
+			end)
+		end
+	end)
+	UI.info(tab, "Read from the game's own values. Scraps/level are server-side, so they can't be forced higher - this just shows them live.")
+
+	UI.spacer(tab)
 	UI.section(tab, "Utility")
 	UI.toggle(tab, "Anti-AFK", function(on) S.antiAfkEnabled = on if on then F.startAntiAfk() else F.stopAntiAfk() end end)
 	UI.spacer(tab)
@@ -1188,10 +1212,10 @@ do
 	UI.section(tab, "Info")
 	local plLabel = UI.dyn(tab, "Players: " .. #Players:GetPlayers())
 	task.spawn(function() while task.wait(3) do pcall(function() plLabel.Text = "Players: " .. #Players:GetPlayers() end) end end)
-	UI.info(tab, "Right Shift toggles the menu. v1.3")
+	UI.info(tab, "Right Shift toggles the menu. v1.4")
 end
 
-notify("Break Apart v1.3", "Loaded! Right Shift to toggle")
-print("[SX BREAKAPART v1.3] Pebbleford Hub - Break Apart Mech Battles")
-print("[SX BREAKAPART v1.3] Tabs: Combat | Movement | Visuals | Player | Misc")
-print("[SX BREAKAPART v1.3] Press DUMP (Combat tab) to wire scraps/upgrades")
+notify("Break Apart v1.4", "Loaded! Right Shift to toggle")
+print("[SX BREAKAPART v1.4] Pebbleford Hub - Break Apart Mech Battles")
+print("[SX BREAKAPART v1.4] Tabs: Combat | Movement | Visuals | Player | Misc")
+print("[SX BREAKAPART v1.4] Press DUMP (Combat tab) to wire scraps/upgrades")
