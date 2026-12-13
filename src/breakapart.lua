@@ -46,7 +46,7 @@ local S = {
 	-- combat
 	autoFarmEnabled = false, autoAttackEnabled = false, killAuraEnabled = false,
 	farmRange = 400, attackDelay = 0.12, auraRange = 40, farmJump = true,
-	autoGrab = true, autoEquip = false, autoRespawnEnabled = true,
+	autoGrab = true, autoEquip = false, autoRespawnEnabled = true, autoYankEnabled = false,
 	-- movement
 	speedEnabled = false, flyEnabled = false, noclipEnabled = false, infJumpEnabled = false,
 	antiVoidEnabled = false, antiFlingEnabled = false,
@@ -58,7 +58,7 @@ local S = {
 
 local C = {
 	autoFarmThread = nil, autoAttackThread = nil, killAuraThread = nil,
-	autoEquipThread = nil, farmLastPos = nil, farmTarget = nil,
+	autoEquipThread = nil, farmLastPos = nil, farmTarget = nil, autoYankConn = nil,
 	flyConn = nil, flyBV = nil, flyBG = nil, flyUpBtn = nil, flyDownBtn = nil,
 	noclipConn = nil, infJumpConn = nil, speedConn = nil,
 	antiVoidConn = nil, antiVoidSafe = nil, antiFlingConn = nil,
@@ -182,7 +182,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -160, 1, 0)
 titleLabel.Position = UDim2.new(0, 14, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "BREAK APART v1.1"
+titleLabel.Text = "BREAK APART v1.2"
 titleLabel.TextColor3 = COLORS.textPrimary
 titleLabel.Font = Enum.Font.Code
 titleLabel.TextSize = 15
@@ -1009,6 +1009,30 @@ F.startAutoEquip = function()
 end
 F.stopAutoEquip = function() S.autoEquip = false notify("Auto Equip", "OFF") end
 
+-- ---------- AUTO YANK ----------
+-- When you're holding LMB onto something (grabbing a pilot / ripping a part),
+-- auto-mash LMB to complete the yank. Only fires while YOU are holding the
+-- button, so it doesn't just spam-punch the rest of the time.
+F.startAutoYank = function()
+	S.autoYankEnabled = true
+	local lastYank = 0
+	C.autoYankConn = RunService.Heartbeat:Connect(function()
+		if not S.autoYankEnabled then return end
+		if (tick() - lastYank) < 0.04 then return end
+		pcall(function()
+			if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+				lastYank = tick()
+				_clickLeft()
+			end
+		end)
+	end)
+	notify("Auto Yank", "Mashes while you hold to rip it off")
+end
+F.stopAutoYank = function()
+	S.autoYankEnabled = false
+	if C.autoYankConn then C.autoYankConn:Disconnect() C.autoYankConn = nil end
+end
+
 -- ---------- DUMP (find the game's combat/scrap remotes + structure) ----------
 F.dump = function()
 	print("========== BREAK APART DUMP ==========")
@@ -1073,6 +1097,7 @@ do
 	UI.spacer(tab)
 	UI.section(tab, "Assists")
 	UI.toggle(tab, "Auto Respawn (Space on death)", function(on) if on then F.startAutoRespawn() else F.stopAutoRespawn() end end).setVisualState(S.autoRespawnEnabled)
+	UI.toggle(tab, "Auto Yank (mash while holding)", function(on) if on then F.startAutoYank() else F.stopAutoYank() end end)
 	UI.toggle(tab, "Auto Equip Weapons (racks)", function(on) if on then F.startAutoEquip() else F.stopAutoEquip() end end)
 	UI.info(tab, "Keys: LMB/RMB punch, Space dash, Shift guard, E pickup/throw, Q wipe glass.")
 
@@ -1150,10 +1175,10 @@ do
 	UI.section(tab, "Info")
 	local plLabel = UI.dyn(tab, "Players: " .. #Players:GetPlayers())
 	task.spawn(function() while task.wait(3) do pcall(function() plLabel.Text = "Players: " .. #Players:GetPlayers() end) end end)
-	UI.info(tab, "Right Shift toggles the menu. v1.1")
+	UI.info(tab, "Right Shift toggles the menu. v1.2")
 end
 
-notify("Break Apart v1.1", "Loaded! Right Shift to toggle")
-print("[SX BREAKAPART v1.1] Pebbleford Hub - Break Apart Mech Battles")
-print("[SX BREAKAPART v1.1] Tabs: Combat | Movement | Visuals | Player | Misc")
-print("[SX BREAKAPART v1.1] Press DUMP (Combat tab) to wire scraps/upgrades")
+notify("Break Apart v1.2", "Loaded! Right Shift to toggle")
+print("[SX BREAKAPART v1.2] Pebbleford Hub - Break Apart Mech Battles")
+print("[SX BREAKAPART v1.2] Tabs: Combat | Movement | Visuals | Player | Misc")
+print("[SX BREAKAPART v1.2] Press DUMP (Combat tab) to wire scraps/upgrades")
