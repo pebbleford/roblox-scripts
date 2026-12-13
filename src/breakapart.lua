@@ -47,6 +47,7 @@ local S = {
 	autoFarmEnabled = false, autoAttackEnabled = false, killAuraEnabled = false,
 	farmRange = 400, attackDelay = 0.12, auraRange = 40, farmJump = true,
 	autoGrab = true, autoEquip = false, autoRespawnEnabled = true, autoYankEnabled = false,
+	lockTarget = false, autoDodge = false, dodgeRange = 22, autoWipe = false,
 	-- movement
 	speedEnabled = false, flyEnabled = false, noclipEnabled = false, infJumpEnabled = false,
 	antiVoidEnabled = false, antiFlingEnabled = false,
@@ -59,6 +60,7 @@ local S = {
 local C = {
 	autoFarmThread = nil, autoAttackThread = nil, killAuraThread = nil,
 	autoEquipThread = nil, farmLastPos = nil, farmTarget = nil, autoYankConn = nil,
+	autoDodgeConn = nil, autoWipeThread = nil,
 	flyConn = nil, flyBV = nil, flyBG = nil, flyUpBtn = nil, flyDownBtn = nil,
 	noclipConn = nil, infJumpConn = nil, speedConn = nil,
 	antiVoidConn = nil, antiVoidSafe = nil, antiFlingConn = nil,
@@ -182,7 +184,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -160, 1, 0)
 titleLabel.Position = UDim2.new(0, 14, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "BREAK APART v1.7"
+titleLabel.Text = "BREAK APART v1.8"
 titleLabel.TextColor3 = COLORS.textPrimary
 titleLabel.Font = Enum.Font.Code
 titleLabel.TextSize = 15
@@ -946,7 +948,7 @@ end
 local function nearestEnemy(root)
 	local best, bestD, bestR
 	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LocalPlayer and isAlive(p) then
+		if p ~= LocalPlayer and isAlive(p) and ((not S.lockTarget) or S.selectedPlayer == nil or p == S.selectedPlayer) then
 			local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
 			local ff = p.Character and p.Character:FindFirstChildWhichIsA("ForceField")
 			if r and not ff then
@@ -1002,7 +1004,7 @@ F.startAutoAttack = function()
 				if not root or not inArena() then return end
 				local best, bestD, bestR
 				for _, p in ipairs(Players:GetPlayers()) do
-					if p ~= LocalPlayer and isAlive(p) then
+					if p ~= LocalPlayer and isAlive(p) and ((not S.lockTarget) or S.selectedPlayer == nil or p == S.selectedPlayer) then
 						local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
 						if r then local d = (r.Position - root.Position).Magnitude if not bestD or d < bestD then best, bestD, bestR = p, d, r end end
 					end
@@ -1028,7 +1030,7 @@ F.startKillAura = function()
 				local root = getRoot()
 				if not root or not inArena() then return end
 				for _, p in ipairs(Players:GetPlayers()) do
-					if p ~= LocalPlayer and isAlive(p) then
+					if p ~= LocalPlayer and isAlive(p) and ((not S.lockTarget) or S.selectedPlayer == nil or p == S.selectedPlayer) then
 						local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
 						if r and (r.Position - root.Position).Magnitude <= S.auraRange then
 							local part = enemyMechPart(r)
@@ -1043,6 +1045,85 @@ F.startKillAura = function()
 	notify("Kill Aura", "Punching + grabbing every mech within " .. S.auraRange)
 end
 F.stopKillAura = function() S.killAuraEnabled = false notify("Kill Aura", "OFF") end
+
+-- ---------- COMBO (burst of alternating punches + grab/yank on nearest) ----------
+F.comboNearest = function()
+	_spawn(function()
+		local root = getRoot()
+		if not root or not inArena() then notify("Combo", "Not in a match") return end
+		local best, bestR, bestD
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= LocalPlayer and isAlive(p) then
+				local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+				if r then local d = (r.Position - root.Position).Magnitude if not bestD or d < bestD then best, bestR, bestD = p, r, d end end
+			end
+		end
+		if not bestR then notify("Combo", "No target") return end
+		for _ = 1, 10 do
+			local part = enemyMechPart(bestR)
+			if part then mechAttack(part, false) end
+			task.wait(0.04)
+		end
+		-- then reach in and rip the pilot
+		local part = enemyMechPart(bestR)
+		if part then
+			fireAction("pose", "R", "reach")
+			fireAction("grab", "R", part, part.Position)
+			fireAction("yank", "R") fireAction("yank", "R")
+			fireAction("release", "R")
+		end
+		notify("Combo", "Burst done")
+	end)
+end
+
+-- ---------- AUTO DODGE (dash away when a mech gets close) ----------
+F.startAutoDodge = function()
+	S.autoDodge = true
+	local lastDash = 0
+	C.autoDodgeConn = RunService.Heartbeat:Connect(function()
+		if not S.autoDodge then return end
+		if (tick() - lastDash) < 0.6 then return end
+		pcall(function()
+			local root = getRoot()
+			if not root or not inArena() then return end
+			local threat, td
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= LocalPlayer and isAlive(p) then
+					local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+					if r then local d = (r.Position - root.Position).Magnitude if not td or d < td then threat, td = r, d end end
+				end
+			end
+			if threat and td <= S.dodgeRange then
+				lastDash = tick()
+				-- away direction in camera space (dash args are move-relative units)
+				local away = root.Position - threat.Position
+				away = Vector3.new(away.X, 0, away.Z)
+				if away.Magnitude > 0 then
+					away = away.Unit
+					local cam = workspace.CurrentCamera
+					local rx = away:Dot(cam.CFrame.RightVector)
+					local rz = away:Dot(cam.CFrame.LookVector)
+					fireAction("dash", Vector3.new(rx, 0, -rz))
+				end
+			end
+		end)
+	end)
+	notify("Auto Dodge", "Dashes away from close mechs")
+end
+F.stopAutoDodge = function()
+	S.autoDodge = false
+	if C.autoDodgeConn then C.autoDodgeConn:Disconnect() C.autoDodgeConn = nil end
+end
+
+-- ---------- AUTO WIPE (clear cracked glass) ----------
+F.startAutoWipe = function()
+	S.autoWipe = true
+	C.autoWipeThread = _spawn(function()
+		while S.autoWipe do pcall(function() if inArena() then fireAction("wipe") end end) task.wait(2) end
+	end)
+	notify("Auto Wipe", "Keeps your glass clear")
+end
+F.stopAutoWipe = function() S.autoWipe = false notify("Auto Wipe", "OFF") end
 
 -- ---------- AUTO RESPAWN (press Space on the death screen) ----------
 F.startAutoRespawn = function()
@@ -1265,8 +1346,16 @@ do
 	UI.section(tab, "Attack")
 	UI.toggle(tab, "Auto Attack (alternate punch)", function(on) S.autoAttackEnabled = on if on then F.startAutoAttack() else F.stopAutoAttack() end end)
 	UI.toggle(tab, "Kill Aura (auto-target)", function(on) S.killAuraEnabled = on if on then F.startKillAura() else F.stopKillAura() end end)
+	UI.toggle(tab, "Lock Selected Target (Player tab)", function(on) S.lockTarget = on end)
 	UI.slider(tab, "Aura Range (studs)", 10, 120, S.auraRange, function(v) S.auraRange = v end)
 	UI.slider(tab, "Attack Delay (x100 ms)", 1, 20, math.floor(S.attackDelay*100), function(v) S.attackDelay = v/100 end)
+	UI.button(tab, "COMBO NEAREST (burst + yank)", function() F.comboNearest() end)
+
+	UI.spacer(tab)
+	UI.section(tab, "Defense")
+	UI.toggle(tab, "Auto Dodge (dash from close mechs)", function(on) if on then F.startAutoDodge() else F.stopAutoDodge() end end)
+	UI.slider(tab, "Dodge Range (studs)", 8, 60, S.dodgeRange, function(v) S.dodgeRange = v end)
+	UI.toggle(tab, "Auto Wipe Glass", function(on) if on then F.startAutoWipe() else F.stopAutoWipe() end end)
 
 	UI.spacer(tab)
 	UI.section(tab, "Assists")
@@ -1366,10 +1455,10 @@ do
 	UI.section(tab, "Info")
 	local plLabel = UI.dyn(tab, "Players: " .. #Players:GetPlayers())
 	task.spawn(function() while task.wait(3) do pcall(function() plLabel.Text = "Players: " .. #Players:GetPlayers() end) end end)
-	UI.info(tab, "Right Shift toggles the menu. v1.7")
+	UI.info(tab, "Right Shift toggles the menu. v1.8")
 end
 
-notify("Break Apart v1.7", "Loaded! Right Shift to toggle")
-print("[SX BREAKAPART v1.7] Pebbleford Hub - Break Apart Mech Battles")
-print("[SX BREAKAPART v1.7] Tabs: Combat | Movement | Visuals | Player | Misc")
-print("[SX BREAKAPART v1.7] Press DUMP (Combat tab) to wire scraps/upgrades")
+notify("Break Apart v1.8", "Loaded! Right Shift to toggle")
+print("[SX BREAKAPART v1.8] Pebbleford Hub - Break Apart Mech Battles")
+print("[SX BREAKAPART v1.8] Tabs: Combat | Movement | Visuals | Player | Misc")
+print("[SX BREAKAPART v1.8] Press DUMP (Combat tab) to wire scraps/upgrades")
