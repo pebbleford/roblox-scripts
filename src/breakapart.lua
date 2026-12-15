@@ -189,7 +189,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -160, 1, 0)
 titleLabel.Position = UDim2.new(0, 14, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "BREAK APART v2.0"
+titleLabel.Text = "BREAK APART v2.1"
 titleLabel.TextColor3 = COLORS.textPrimary
 titleLabel.Font = Enum.Font.Code
 titleLabel.TextSize = 15
@@ -322,7 +322,7 @@ local function _hide() mainWindow.Visible = false reopenBtn.Visible = true end
 minimizeBtn.MouseButton1Click:Connect(_hide)
 closeBtn.MouseButton1Click:Connect(_hide)
 reopenBtn.MouseButton1Click:Connect(function() mainWindow.Visible = true reopenBtn.Visible = false end)
-_TUIS.InputBegan:Connect(function(i, gp)
+C.menuKeyConn = _TUIS.InputBegan:Connect(function(i, gp)
 	if gp then return end
 	if i.KeyCode == Enum.KeyCode.RightShift then
 		mainWindow.Visible = not mainWindow.Visible
@@ -1345,7 +1345,7 @@ F.spyCombat = function()
 		local old
 		local function hook(self, ...)
 			local m = getnamecallmethod and getnamecallmethod()
-			if (m == "FireServer" or m == "InvokeServer") and typeof(self) == "Instance" then
+			if (not S.unloaded) and (m == "FireServer" or m == "InvokeServer") and typeof(self) == "Instance" then
 				local n = self.Name:lower()
 				if n == "mechaction" or n == "breakables" or n == "mechknockback" then
 					local args = {...}
@@ -1441,8 +1441,9 @@ end
 -- ================================================================
 -- RESPAWN HOOK
 -- ================================================================
-LocalPlayer.CharacterAdded:Connect(function()
+C.respawnReenableConn = LocalPlayer.CharacterAdded:Connect(function()
 	task.wait(1.2)
+	if S.unloaded then return end
 	pcall(function()
 		if S.speedEnabled then F.startSpeed() end
 		if S.flyEnabled then F.startFly() end
@@ -1451,6 +1452,40 @@ LocalPlayer.CharacterAdded:Connect(function()
 		if S.antiFlingEnabled then F.startAntiFling() end
 	end)
 end)
+
+-- ---------- UNLOAD (fully tear the hub down) ----------
+F.unload = function()
+	S.unloaded = true
+	-- flip every loop/toggle flag off so running while-loops exit
+	for k in pairs(S) do if type(k) == "string" and (k:find("Enabled", 1, true) or k:find("auto", 1, true)) then S[k] = false end end
+	-- call every stop function (covers current + any future F.stop*)
+	for k, fn in pairs(F) do if type(fn) == "function" and tostring(k):sub(1, 4) == "stop" then pcall(fn) end end
+	-- remember lighting defaults before the C sweep clears them
+	local oAmbient, oBrightness, oFog = C.origAmbient, C.origBrightness, C.origFog
+	-- disconnect / destroy / cancel everything we tracked in C
+	for k, v in pairs(C) do
+		pcall(function()
+			if typeof(v) == "RBXScriptConnection" then v:Disconnect()
+			elseif typeof(v) == "Instance" then v:Destroy()
+			elseif type(v) == "thread" then task.cancel(v) end
+		end)
+		C[k] = nil
+	end
+	-- restore the avatar + lighting to defaults
+	pcall(function()
+		local h = getHum() local root = getRoot()
+		if h then h.WalkSpeed = 16 h.PlatformStand = false end
+		if root then root.AssemblyLinearVelocity = Vector3.zero end
+		local Lighting = game:GetService("Lighting")
+		if oAmbient then Lighting.Ambient = oAmbient end
+		if oBrightness then Lighting.Brightness = oBrightness end
+		if oFog then Lighting.FogEnd = oFog end
+	end)
+	-- drop the GUI (removes the menu, reopen button, mobile fly pads)
+	pcall(function() screenGui:Destroy() end)
+	notify("Break Apart", "Unloaded - reload the script to use it again")
+	print("[SX BREAKAPART] Unloaded.")
+end
 
 -- ================================================================
 -- BUILD TABS
@@ -1591,11 +1626,16 @@ do
 	UI.spacer(tab)
 	UI.section(tab, "Info")
 	local plLabel = UI.dyn(tab, "Players: " .. #Players:GetPlayers())
-	task.spawn(function() while task.wait(3) do pcall(function() plLabel.Text = "Players: " .. #Players:GetPlayers() end) end end)
-	UI.info(tab, "Right Shift toggles the menu. v2.0")
+	task.spawn(function() while task.wait(3) do if S.unloaded then break end pcall(function() plLabel.Text = "Players: " .. #Players:GetPlayers() end) end end)
+	UI.info(tab, "Right Shift toggles the menu. v2.1")
+
+	UI.spacer(tab)
+	UI.section(tab, "Unload")
+	UI.button(tab, "UNLOAD HUB (turn everything off)", function() F.unload() end)
+	UI.info(tab, "Stops every feature, restores your character & lighting, and removes this menu. Reload the loadstring to use it again.")
 end
 
-notify("Break Apart v2.0", "Loaded! Right Shift to toggle")
-print("[SX BREAKAPART v2.0] Pebbleford Hub - Break Apart Mech Battles")
-print("[SX BREAKAPART v2.0] Tabs: Combat | Movement | Visuals | Player | Misc")
-print("[SX BREAKAPART v2.0] Press DUMP (Combat tab) to wire scraps/upgrades")
+notify("Break Apart v2.1", "Loaded! Right Shift to toggle")
+print("[SX BREAKAPART v2.1] Pebbleford Hub - Break Apart Mech Battles")
+print("[SX BREAKAPART v2.1] Tabs: Combat | Movement | Visuals | Player | Misc")
+print("[SX BREAKAPART v2.1] Press DUMP (Combat tab) to wire scraps/upgrades")

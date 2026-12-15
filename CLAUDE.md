@@ -59,6 +59,7 @@ All hub scripts start by loading `keysystem.lua` which validates the user's key 
 - **Chat commands**: All start with `!` prefix (e.g., `!speed 50`, `!god`, `!noclip`)
 - **Respawn hooks**: `CharacterAdded` connection that re-enables active features after death
 - **Log system**: Scrolling log panel at the bottom of the GUI
+- **Unload feature (REQUIRED on all new scripts)**: Every new script must include an unload that fully tears the hub down - set an `S.unloaded = true` flag, flip all `*Enabled`/`auto*` loop flags off, call every `F.stop*` function (iterate them so future ones are covered), disconnect/destroy/cancel everything tracked in the `C` table, restore the character (WalkSpeed 16, PlatformStand false) and any changed Lighting, then `screenGui:Destroy()`. Expose it as an "UNLOAD HUB" button (Misc/Settings tab) and, where the script has chat commands, an `!unload` command. Gate respawn hooks and background loops on `S.unloaded` so nothing re-enables after unload. Reference implementation: `src/breakapart.lua` `F.unload`.
 
 ## Script Versions & Features
 
