@@ -52,6 +52,9 @@ local S = {
 	speedEnabled = false, flyEnabled = false, noclipEnabled = false, infJumpEnabled = false,
 	antiVoidEnabled = false, antiFlingEnabled = false,
 	speedValue = 40, flySpeed = 90, jumpPowerValue = 60,
+	-- mech (physics assembly) movement
+	mechFlyEnabled = false, mechSpeedEnabled = false, mechJumpEnabled = false,
+	mechFlySpeed = 140, mechSpeedValue = 140, mechJumpPower = 160,
 	-- visuals / misc
 	espEnabled = false, fullbrightEnabled = false, antiAfkEnabled = false, autoRespawnEnabled = false,
 	selectedPlayer = nil,
@@ -63,6 +66,8 @@ local C = {
 	autoDodgeConn = nil, autoWipeThread = nil,
 	flyConn = nil, flyBV = nil, flyBG = nil, flyUpBtn = nil, flyDownBtn = nil,
 	noclipConn = nil, infJumpConn = nil, speedConn = nil,
+	mechFlyConn = nil, mechSpeedConn = nil, mechJumpConn = nil,
+	mFlyUpBtn = nil, mFlyDownBtn = nil, myMech = nil, myMechAt = 0,
 	antiVoidConn = nil, antiVoidSafe = nil, antiFlingConn = nil,
 	espObjects = {}, espConn = nil, espAddedConn = nil,
 	antiAfkConn = nil, respawnConn = nil,
@@ -184,7 +189,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -160, 1, 0)
 titleLabel.Position = UDim2.new(0, 14, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "BREAK APART v1.9"
+titleLabel.Text = "BREAK APART v2.0"
 titleLabel.TextColor3 = COLORS.textPrimary
 titleLabel.Font = Enum.Font.Code
 titleLabel.TextSize = 15
@@ -802,6 +807,136 @@ F.startNoclip = function()
 end
 F.stopNoclip = function() if C.noclipConn then C.noclipConn:Disconnect() C.noclipConn = nil end end
 
+-- ---------- MECH MOVEMENT (acts on the physics mech, not the pilot avatar) ----------
+-- The pilot sits in the mech, so the two share one physics assembly. Because the
+-- client network-owns its own mech (same reason MechAction hits register), writing
+-- its AssemblyLinearVelocity client-side replicates to the server. We drive THAT,
+-- not the avatar's HumanoidRootPart - moving the avatar does nothing to the mech.
+local function findMyMech()
+	if C.myMech and C.myMech.Parent and (tick() - C.myMechAt) < 1 then return C.myMech end
+	local root = getRoot()
+	if not root then C.myMech = nil return nil end
+	-- 1) the pilot's assembly root is usually a mech part (avatar welded into mech)
+	local arp = root.AssemblyRootPart
+	if arp and arp ~= root and not arp:IsDescendantOf(getChar()) then
+		C.myMech, C.myMechAt = arp, tick() return arp
+	end
+	-- 2) fall back to the biggest cluster of non-character parts around the pilot
+	local charSet = {}
+	for _, p in ipairs(Players:GetPlayers()) do if p.Character then charSet[p.Character] = true end end
+	local groups = {}
+	for _, o in ipairs(workspace:GetDescendants()) do
+		if o:IsA("BasePart") and (o.Position - root.Position).Magnitude <= 30 then
+			local inChar = false
+			local a = o:FindFirstAncestorOfClass("Model")
+			while a do if charSet[a] then inChar = true break end a = a:FindFirstAncestorOfClass("Model") end
+			if not inChar then local ar = o.AssemblyRootPart or o groups[ar] = (groups[ar] or 0) + 1 end
+		end
+	end
+	local best, bestN
+	for ar, n in pairs(groups) do if not bestN or n > bestN then best, bestN = ar, n end end
+	-- need a real assembly (several welded parts), not a stray prop
+	if best and bestN and bestN >= 4 then C.myMech, C.myMechAt = best, tick() return best end
+	C.myMech = nil
+	return nil
+end
+-- shared mobile up/down buttons for mech fly
+local function mkMechFlyButtons()
+	if not isMobile or C.mFlyUpBtn then return end
+	local function mk(txt, yoff)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(0, 60, 0, 60)
+		b.Position = UDim2.new(1, -80, 1, yoff)
+		b.BackgroundColor3 = COLORS.bgSecondary
+		b.BackgroundTransparency = 0.2
+		b.Text = txt b.TextColor3 = COLORS.accent
+		b.Font = Enum.Font.Code b.TextSize = 13
+		b.Parent = screenGui addCorner(b, 8)
+		return b
+	end
+	C.mFlyUpBtn = mk("UP", -250)
+	C.mFlyDownBtn = mk("DOWN", -320)
+	C.mFlyUpBtn.MouseButton1Down:Connect(function() S._mFlyUp = true end)
+	C.mFlyUpBtn.MouseButton1Up:Connect(function() S._mFlyUp = false end)
+	C.mFlyDownBtn.MouseButton1Down:Connect(function() S._mFlyDown = true end)
+	C.mFlyDownBtn.MouseButton1Up:Connect(function() S._mFlyDown = false end)
+end
+
+F.startMechFly = function()
+	mkMechFlyButtons()
+	C.mechFlyConn = RunService.Heartbeat:Connect(function()
+		pcall(function()
+			if not inArena() then return end
+			local mech = findMyMech()
+			if not mech then return end
+			local cam = workspace.CurrentCamera
+			local dir = Vector3.zero
+			local typing = UserInputService:GetFocusedTextBox() ~= nil
+			if not typing then
+				if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir = dir + cam.CFrame.LookVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir = dir - cam.CFrame.LookVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir = dir - cam.CFrame.RightVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir = dir + cam.CFrame.RightVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir = dir + Vector3.new(0, 1, 0) end
+				if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then dir = dir - Vector3.new(0, 1, 0) end
+			end
+			if isMobile then
+				local h = getHum()
+				local mv = h and h.MoveDirection or Vector3.zero
+				if mv.Magnitude > 0.1 then dir = dir + cam.CFrame.LookVector * (-mv.Z) + cam.CFrame.RightVector * mv.X end
+				if S._mFlyUp then dir = dir + Vector3.new(0, 1, 0) end
+				if S._mFlyDown then dir = dir - Vector3.new(0, 1, 0) end
+			end
+			if dir.Magnitude > 0 then dir = dir.Unit end
+			mech.AssemblyLinearVelocity = dir * S.mechFlySpeed
+		end)
+	end)
+end
+F.stopMechFly = function()
+	if C.mechFlyConn then C.mechFlyConn:Disconnect() C.mechFlyConn = nil end
+	if C.mFlyUpBtn then pcall(function() C.mFlyUpBtn:Destroy() end) C.mFlyUpBtn = nil end
+	if C.mFlyDownBtn then pcall(function() C.mFlyDownBtn:Destroy() end) C.mFlyDownBtn = nil end
+	pcall(function() local m = findMyMech() if m then m.AssemblyLinearVelocity = Vector3.zero end end)
+end
+
+-- Boost the mech's drive speed: when it's already moving (player is driving),
+-- scale the horizontal velocity up to the target. Vertical is left alone so
+-- gravity, jumps and dashes still behave.
+F.startMechSpeed = function()
+	C.mechSpeedConn = RunService.Heartbeat:Connect(function()
+		pcall(function()
+			if not inArena() or S.mechFlyEnabled then return end
+			local mech = findMyMech()
+			if not mech then return end
+			local v = mech.AssemblyLinearVelocity
+			local flat = Vector3.new(v.X, 0, v.Z)
+			if flat.Magnitude > 3 then
+				local nv = flat.Unit * math.max(flat.Magnitude, S.mechSpeedValue)
+				mech.AssemblyLinearVelocity = Vector3.new(nv.X, v.Y, nv.Z)
+			end
+		end)
+	end)
+end
+F.stopMechSpeed = function()
+	if C.mechSpeedConn then C.mechSpeedConn:Disconnect() C.mechSpeedConn = nil end
+end
+
+-- Super jump / launch: on a jump request, slam a big upward velocity into the mech.
+F.startMechJump = function()
+	C.mechJumpConn = UserInputService.JumpRequest:Connect(function()
+		pcall(function()
+			if not inArena() or S.mechFlyEnabled then return end
+			local mech = findMyMech()
+			if not mech then return end
+			local v = mech.AssemblyLinearVelocity
+			mech.AssemblyLinearVelocity = Vector3.new(v.X, S.mechJumpPower, v.Z)
+		end)
+	end)
+end
+F.stopMechJump = function()
+	if C.mechJumpConn then C.mechJumpConn:Disconnect() C.mechJumpConn = nil end
+end
+
 -- ---------- INFINITE JUMP ----------
 F.startInfJump = function()
 	C.infJumpConn = UserInputService.JumpRequest:Connect(function()
@@ -1362,7 +1497,21 @@ end
 -- ===== MOVEMENT =====
 do
 	local tab = tabFrames["Movement"]
-	UI.section(tab, "Movement")
+	UI.section(tab, "Mech (drives the physics mech)")
+	UI.toggle(tab, "Mech Fly (WASD / Space / Shift)", function(on) S.mechFlyEnabled = on if on then F.startMechFly() else F.stopMechFly() end end)
+	UI.slider(tab, "Mech Fly Speed", 40, 500, S.mechFlySpeed, function(v) S.mechFlySpeed = v end)
+	UI.toggle(tab, "Mech Speed Boost", function(on) S.mechSpeedEnabled = on if on then F.startMechSpeed() else F.stopMechSpeed() end end)
+	UI.slider(tab, "Mech Speed", 60, 500, S.mechSpeedValue, function(v) S.mechSpeedValue = v end)
+	UI.toggle(tab, "Mech Super Jump (Space)", function(on) S.mechJumpEnabled = on if on then F.startMechJump() else F.stopMechJump() end end)
+	UI.slider(tab, "Jump Power", 80, 500, S.mechJumpPower, function(v) S.mechJumpPower = v end)
+	UI.button(tab, "Check Mech Lock", function()
+		local m = findMyMech()
+		if m then notify("Mech Lock", (m.Name or "?") .. " (" .. tostring(m.ClassName) .. ")") else notify("Mech Lock", "No mech found - get in a match & pilot one") end
+	end)
+	UI.info(tab, "Mech moves via its own physics (client owns it). If a toggle does nothing, hit Check Mech Lock in a match.")
+
+	UI.spacer(tab)
+	UI.section(tab, "Avatar")
 	UI.toggle(tab, "Speed", function(on) S.speedEnabled = on if on then F.startSpeed() else F.stopSpeed() end end)
 	UI.slider(tab, "Walk Speed", 16, 250, S.speedValue, function(v) S.speedValue = v end)
 	UI.toggle(tab, "Fly (WASD / mobile)", function(on) S.flyEnabled = on if on then F.startFly() else F.stopFly() end end)
@@ -1443,10 +1592,10 @@ do
 	UI.section(tab, "Info")
 	local plLabel = UI.dyn(tab, "Players: " .. #Players:GetPlayers())
 	task.spawn(function() while task.wait(3) do pcall(function() plLabel.Text = "Players: " .. #Players:GetPlayers() end) end end)
-	UI.info(tab, "Right Shift toggles the menu. v1.9")
+	UI.info(tab, "Right Shift toggles the menu. v2.0")
 end
 
-notify("Break Apart v1.9", "Loaded! Right Shift to toggle")
-print("[SX BREAKAPART v1.9] Pebbleford Hub - Break Apart Mech Battles")
-print("[SX BREAKAPART v1.9] Tabs: Combat | Movement | Visuals | Player | Misc")
-print("[SX BREAKAPART v1.9] Press DUMP (Combat tab) to wire scraps/upgrades")
+notify("Break Apart v2.0", "Loaded! Right Shift to toggle")
+print("[SX BREAKAPART v2.0] Pebbleford Hub - Break Apart Mech Battles")
+print("[SX BREAKAPART v2.0] Tabs: Combat | Movement | Visuals | Player | Misc")
+print("[SX BREAKAPART v2.0] Press DUMP (Combat tab) to wire scraps/upgrades")
