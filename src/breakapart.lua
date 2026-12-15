@@ -189,7 +189,7 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -160, 1, 0)
 titleLabel.Position = UDim2.new(0, 14, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "BREAK APART v2.1"
+titleLabel.Text = "BREAK APART v2.2"
 titleLabel.TextColor3 = COLORS.textPrimary
 titleLabel.Font = Enum.Font.Code
 titleLabel.TextSize = 15
@@ -1367,6 +1367,64 @@ F.spyCombat = function()
 	else notify("Spy", "Your executor can't hook remotes (no hookmetamethod)") end
 end
 
+-- ---------- MOVE SPY ----------
+-- Logs EVERY remote fired (deduped by name, with a sample of its last args)
+-- for 8s while you drive, so we can find the real movement remote and replay
+-- it the way combat already works. The mech's physics is server-owned (client
+-- velocity writes are ignored), so locomotion must go through a remote.
+F.spyMove = function()
+	if not (hookmetamethod and getnamecallmethod) then notify("Move Spy", "Your executor can't hook remotes (no hookmetamethod)") return end
+	local function ser(v)
+		local t = typeof(v)
+		if t == "Instance" then return "<" .. v.ClassName .. ":" .. v.Name .. ">"
+		elseif t == "Vector3" then return ("Vec3(%.2f,%.2f,%.2f)"):format(v.X, v.Y, v.Z)
+		elseif t == "CFrame" then local p = v.Position return ("CF(%.1f,%.1f,%.1f)"):format(p.X, p.Y, p.Z)
+		elseif t == "table" then local s = {} for k, val in pairs(v) do table.insert(s, tostring(k) .. "=" .. tostring(val)) end return "{" .. table.concat(s, ",") .. "}"
+		else return tostring(v) end
+	end
+	if not C._spyMoveInstalled then
+		local okh = pcall(function()
+			local old
+			local function hook(self, ...)
+				local m = getnamecallmethod and getnamecallmethod()
+				if S.spyMoveActive and (not S.unloaded) and (m == "FireServer" or m == "InvokeServer") and typeof(self) == "Instance" then
+					local args = table.pack(...)
+					local parts = {}
+					for i = 1, args.n do parts[i] = ser(args[i]) end
+					local key = self.Name .. ":" .. m
+					S._spyMoveSeen = S._spyMoveSeen or {}
+					local rec = S._spyMoveSeen[key]
+					if rec then rec.n = rec.n + 1 rec.last = table.concat(parts, ", ")
+					else S._spyMoveSeen[key] = { n = 1, last = table.concat(parts, ", "), full = self:GetFullName() } print("[MOVESPY] new remote: " .. self:GetFullName()) end
+				end
+				return old(self, ...)
+			end
+			if newcclosure then hook = newcclosure(hook) end
+			old = hookmetamethod(game, "__namecall", hook)
+		end)
+		C._spyMoveInstalled = okh
+		if not okh then notify("Move Spy", "Hook failed") return end
+	end
+	S._spyMoveSeen = {}
+	S.spyMoveActive = true
+	notify("Move Spy", "Recording 8s - HOLD W / drive the mech NOW")
+	task.spawn(function()
+		task.wait(8)
+		S.spyMoveActive = false
+		local lines = { "========== BREAK APART MOVE SPY ==========" }
+		local count = 0
+		for key, rec in pairs(S._spyMoveSeen or {}) do
+			count = count + 1
+			table.insert(lines, rec.full .. "  x" .. rec.n .. "  -> (" .. rec.last .. ")")
+		end
+		if count == 0 then table.insert(lines, "(no FireServer remotes seen while driving - movement may be pure client physics)") end
+		local out = table.concat(lines, "\n")
+		print(out)
+		pcall(function() if setclipboard then setclipboard(out) end end)
+		notify("Move Spy", "Done - " .. count .. " remotes. Paste the clipboard to me")
+	end)
+end
+
 -- ---------- DUMP (find the game's combat/scrap remotes + structure) ----------
 F.dump = function()
 	-- Accumulate into a string so we can COPY it to the clipboard and save it to
@@ -1541,9 +1599,10 @@ do
 	UI.slider(tab, "Jump Power", 80, 500, S.mechJumpPower, function(v) S.mechJumpPower = v end)
 	UI.button(tab, "Check Mech Lock", function()
 		local m = findMyMech()
-		if m then notify("Mech Lock", (m.Name or "?") .. " (" .. tostring(m.ClassName) .. ")") else notify("Mech Lock", "No mech found - get in a match & pilot one") end
+		if m then notify("Mech Lock", m.Name .. " / " .. m.ClassName .. (m.Anchored and " [ANCHORED]" or " [free]")) else notify("Mech Lock", "No mech found - get in a match & pilot one") end
 	end)
-	UI.info(tab, "Mech moves via its own physics (client owns it). If a toggle does nothing, hit Check Mech Lock in a match.")
+	UI.button(tab, "SPY MECH MOVEMENT (hold W 8s)", function() F.spyMove() end)
+	UI.info(tab, "If Mech Fly/Speed do nothing, the mech is server-driven: hit SPY MECH MOVEMENT, drive for 8s, and paste the clipboard to pebbleford.")
 
 	UI.spacer(tab)
 	UI.section(tab, "Avatar")
@@ -1627,7 +1686,7 @@ do
 	UI.section(tab, "Info")
 	local plLabel = UI.dyn(tab, "Players: " .. #Players:GetPlayers())
 	task.spawn(function() while task.wait(3) do if S.unloaded then break end pcall(function() plLabel.Text = "Players: " .. #Players:GetPlayers() end) end end)
-	UI.info(tab, "Right Shift toggles the menu. v2.1")
+	UI.info(tab, "Right Shift toggles the menu. v2.2")
 
 	UI.spacer(tab)
 	UI.section(tab, "Unload")
@@ -1635,7 +1694,7 @@ do
 	UI.info(tab, "Stops every feature, restores your character & lighting, and removes this menu. Reload the loadstring to use it again.")
 end
 
-notify("Break Apart v2.1", "Loaded! Right Shift to toggle")
-print("[SX BREAKAPART v2.1] Pebbleford Hub - Break Apart Mech Battles")
-print("[SX BREAKAPART v2.1] Tabs: Combat | Movement | Visuals | Player | Misc")
-print("[SX BREAKAPART v2.1] Press DUMP (Combat tab) to wire scraps/upgrades")
+notify("Break Apart v2.2", "Loaded! Right Shift to toggle")
+print("[SX BREAKAPART v2.2] Pebbleford Hub - Break Apart Mech Battles")
+print("[SX BREAKAPART v2.2] Tabs: Combat | Movement | Visuals | Player | Misc")
+print("[SX BREAKAPART v2.2] Press DUMP (Combat tab) to wire scraps/upgrades")
